@@ -1,0 +1,43 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# next
+/.next/
+/out/
+next-env.d.ts
+
+# production
+/build
+
+# env
+.env
+.env*.local
+
+# media — never commit movies or converted output
+/media/source/*
+/media/converted/*
+!/media/source/.gitkeep
+!/media/converted/.gitkeep
+
+# conversion job state
+/.jobs/
+
+# misc
+.DS_Store
+*.log
+
+# encrypted view-once image blobs
+/media/uploads/*
+!/media/uploads/.gitkeep
+
+# typescript incremental build info
+*.tsbuildinfo
+
+# editor / tooling
+.vscode/
+.idea/
+
+# Claude Code local settings
+.claude/settings.local.json
