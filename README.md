@@ -18,11 +18,14 @@ Next.js · Supabase · ffmpeg · Cloudflare Tunnel
 - **Synced playback** — the host controls play / pause / seek; everyone follows within ~1s, with automatic drift correction.
 - **Join by code** — create a room, share a 6-character code, friends hop in.
 - **Built-in movie converter** — drop a `.mkv` / `.avi` / `.mp4` and it's transcoded to a browser-playable MP4. Smart: a fast *remux* when possible, a full *transcode* when the file needs it (with a decode-validation step that auto-fixes broken downloads).
-- **Live chat** with history, **presence** (who's watching), and **floating emoji reactions**.
+- **Live chat** with history, **reply-to-message** (WhatsApp-style quotes), **typing indicators**, and **floating emoji reactions**.
+- **Encrypted chat** — message bodies are encrypted in the browser (**AES-256-GCM**, key derived from the room code via PBKDF2) so the database only ever stores ciphertext.
+- **Presence with a "watching" indicator** — the host can tell who's actually watching vs. who has the tab in the background (green dot → **amber** when a viewer tabs away).
+- **Pop-out chat** — chat lives in its own panel; while it's closed, new messages surface as toast popups with an unread badge.
 - **View-once encrypted photos** — send a photo that each person can open exactly once. Encrypted in the browser with **AES-256-GCM**; the server only ever stores ciphertext. Send from **camera** or **gallery**.
 - **Host controls** — guests can't hijack playback; the host can **end the party**, returning everyone home.
 - **Free & self-hosted** — runs on your PC, exposed via a free Cloudflare Tunnel. No cloud video bills.
-- **Responsive** — works on desktop and mobile, with a collapsible chat on small screens.
+- **Responsive** — works on desktop and mobile.
 
 ---
 
@@ -154,6 +157,7 @@ In the room you can:
 
 ## 🔐 Security notes
 
+- **Chat messages are encrypted at rest.** Each message body is encrypted in the browser with **AES-256-GCM**; the key is derived from the **room code** (via PBKDF2) and is never stored. The `messages.body` column only ever holds ciphertext. Honest threat model: the room code *is* the shared secret, so anyone you give the code to can read the chat — which is the point. What this buys you is that DB inspection, backups, or an accidental leak don't expose what people said.
 - **View-once photos are end-to-end encrypted.** The image is encrypted in the sender's browser with a random **AES-256-GCM** key before upload. The server and disk only ever hold **ciphertext** — never the actual photo. The key travels in the (access-controlled) database, separate from the blob.
 - **View-once is enforced server-side**: the encrypted blob is served at most once *per person*; a second attempt returns `410 Gone`. (Like WhatsApp, it can't stop a determined screenshot — view-once is best-effort.)
 - **Database access** uses Supabase Row Level Security with **permissive policies** suitable for a friends-only app (anyone with the anon key can read/write). Tighten these in `supabase/schema.sql` if you expose it more widely.

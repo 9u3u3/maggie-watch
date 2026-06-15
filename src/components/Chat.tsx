@@ -2,16 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   Send, MessagesSquare, ImagePlus, Lock, Eye, EyeOff, Loader2, X, Camera,
-  Image as ImageIcon,
+  Image as ImageIcon, Reply, CornerDownRight,
 } from "lucide-react";
 import { getSupabase } from "@/lib/supabaseClient";
 import { colorFor } from "@/lib/identity";
 import { encryptImage, decryptImage } from "@/lib/crypto";
+import { encryptPayload, decryptPayload, chatEncryptionAvailable, ReplyRef } from "@/lib/chatCrypto";
 import CameraCapture from "@/components/CameraCapture";
 
-interface Message {
+interface Row {
   id: string;
   sender_id: string;
   sender_name: string;
@@ -24,13 +26,23 @@ interface Message {
   created_at: string;
 }
 
+// A decoded, render-ready message (body decrypted into text + reply).
+interface Message extends Row {
+  text: string;
+  reply: ReplyRef | null;
+}
+
 interface Props {
   roomId: string;
+  roomCode: string;
   userId: string;
   userName: string;
+  open: boolean;
+  onIncoming?: (info: { name: string; text: string }) => void;
 }
 
 const VIEWED_KEY = "mw_viewed_images";
+const PHOTO_LABEL = "Photo";
 
 function loadViewed(): Set<string> {
   try {
@@ -43,7 +55,12 @@ function saveViewed(set: Set<string>) {
   localStorage.setItem(VIEWED_KEY, JSON.stringify([...set]));
 }
 
-export default function Chat({ roomId, userId, userName }: Props) {
+function snippet(s: string, n = 80): string {
+  const t = s.trim();
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+
+export default function Chat({ roomId, roomCode, userId, userName, open, onIncoming }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -53,17 +70,41 @@ export default function Chat({ roomId, userId, userName }: Props) {
   const [toast, setToast] = useState("");
   const [attachMenu, setAttachMenu] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [replyTo, setReplyTo] = useState<ReplyRef | null>(null);
+  const [typers, setTypers] = useState<Record<string, string>>({});
+  const [secure, setSecure] = useState(true);
+
+  useEffect(() => setSecure(chatEncryptionAvailable()), []);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const chatChannelRef = useRef<RealtimeChannel | null>(null);
+
+  // Refs for closures inside the realtime subscription / typing throttle.
+  const openRef = useRef(open);
+  const onIncomingRef = useRef(onIncoming);
+  const typingSentRef = useRef(0);
+  const typingStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typerTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => { openRef.current = open; }, [open]);
+  useEffect(() => { onIncomingRef.current = onIncoming; }, [onIncoming]);
 
   useEffect(() => {
     setViewed(loadViewed());
   }, []);
 
+  // ── Load history + subscribe to inserts + typing ──────────────────────────
   useEffect(() => {
     const supabase = getSupabase();
     let active = true;
+
+    async function decode(r: Row): Promise<Message> {
+      if (r.kind === "image") return { ...r, text: "", reply: null };
+      const p = await decryptPayload(roomCode, r.body);
+      return { ...r, text: p.t, reply: p.r ?? null };
+    }
 
     supabase
       .from("messages")
@@ -71,42 +112,121 @@ export default function Chat({ roomId, userId, userName }: Props) {
       .eq("room_id", roomId)
       .order("created_at", { ascending: true })
       .limit(200)
-      .then(({ data }) => {
-        if (active && data) setMessages(data as Message[]);
+      .then(async ({ data }) => {
+        if (!active || !data) return;
+        const decoded = await Promise.all((data as Row[]).map(decode));
+        if (active) setMessages(decoded);
       });
 
     const channel = supabase
-      .channel(`chat:${roomId}`)
+      .channel(`chat:${roomId}`, { config: { broadcast: { self: false } } })
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "messages", filter: `room_id=eq.${roomId}` },
-        (payload) => {
-          setMessages((prev) => {
-            const m = payload.new as Message;
-            if (prev.some((p) => p.id === m.id)) return prev;
-            return [...prev, m];
-          });
+        async (payload) => {
+          const m = await decode(payload.new as Row);
+          if (!active) return;
+          setMessages((prev) => (prev.some((p) => p.id === m.id) ? prev : [...prev, m]));
+          // Notify the parent of messages from other people (for popups/unread).
+          if (m.sender_id !== userId) {
+            clearTyper(m.sender_id);
+            onIncomingRef.current?.({
+              name: m.sender_name,
+              text: m.kind === "image" ? "Sent a photo" : snippet(m.text, 60),
+            });
+          }
         }
       )
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        if (!payload || payload.id === userId) return;
+        if (payload.on) {
+          setTypers((prev) => ({ ...prev, [payload.id]: payload.name }));
+          // Safety expiry in case the "off" event is missed.
+          clearTimeout(typerTimersRef.current[payload.id]);
+          typerTimersRef.current[payload.id] = setTimeout(() => clearTyper(payload.id), 4500);
+        } else {
+          clearTyper(payload.id);
+        }
+      })
       .subscribe();
 
+    chatChannelRef.current = channel;
     return () => {
       active = false;
+      Object.values(typerTimersRef.current).forEach(clearTimeout);
+      typerTimersRef.current = {};
       supabase.removeChannel(channel);
+      chatChannelRef.current = null;
     };
-  }, [roomId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomId, roomCode, userId]);
 
+  function clearTyper(id: string) {
+    clearTimeout(typerTimersRef.current[id]);
+    delete typerTimersRef.current[id];
+    setTypers((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
+  // Keep pinned to the newest message (and when the panel opens / someone types).
   useEffect(() => {
+    if (!open) return;
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
+  }, [messages, typers, open]);
+
+  // ── Typing broadcast (throttled) ─────────────────────────────────────────
+  function sendTyping(on: boolean) {
+    chatChannelRef.current?.send({
+      type: "broadcast",
+      event: "typing",
+      payload: { id: userId, name: userName, on },
+    });
+  }
+
+  function onType(v: string) {
+    setText(v);
+    const now = Date.now();
+    if (v && now - typingSentRef.current > 1500) {
+      typingSentRef.current = now;
+      sendTyping(true);
+    }
+    if (typingStopRef.current) clearTimeout(typingStopRef.current);
+    typingStopRef.current = setTimeout(() => {
+      typingSentRef.current = 0;
+      sendTyping(false);
+    }, 2500);
+  }
+
+  function stopTyping() {
+    if (typingStopRef.current) clearTimeout(typingStopRef.current);
+    typingSentRef.current = 0;
+    sendTyping(false);
+  }
 
   async function send() {
     const body = text.trim();
     if (!body) return;
     setText("");
+    const reply = replyTo;
+    setReplyTo(null);
+    stopTyping();
+    const stored = await encryptPayload(roomCode, { t: body, ...(reply ? { r: reply } : {}) });
     await getSupabase().from("messages").insert({
-      room_id: roomId, sender_id: userId, sender_name: userName, body, kind: "text",
+      room_id: roomId, sender_id: userId, sender_name: userName, body: stored, kind: "text",
     });
+  }
+
+  function startReply(m: Message) {
+    setReplyTo({
+      id: m.id,
+      name: m.sender_name,
+      text: m.kind === "image" ? PHOTO_LABEL : snippet(m.text, 80),
+    });
+    inputRef.current?.focus();
   }
 
   function onGalleryPick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -185,6 +305,8 @@ export default function Chat({ roomId, userId, userName }: Props) {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const typerNames = Object.values(typers);
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Scrollable message list */}
@@ -202,8 +324,29 @@ export default function Chat({ roomId, userId, userName }: Props) {
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.18, ease: "easeOut" }}
-              className="rounded-lg px-2 py-1 text-sm leading-snug transition-colors hover:bg-white/[0.04]"
+              className="group/msg relative rounded-lg px-2 py-1 text-sm leading-snug transition-colors hover:bg-white/[0.04]"
             >
+              {/* Reply hover action */}
+              <button
+                onClick={() => startReply(m)}
+                className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-md bg-panel/90 text-zinc-400 opacity-0 ring-1 ring-white/10 transition hover:text-white group-hover/msg:opacity-100"
+                title="Reply"
+                aria-label="Reply to this message"
+              >
+                <Reply className="h-3.5 w-3.5" />
+              </button>
+
+              {/* Quoted message */}
+              {m.reply && (
+                <div className="mb-1 flex items-start gap-1.5 rounded-md border-l-2 border-accent/60 bg-white/[0.04] px-2 py-1 text-xs text-zinc-400">
+                  <CornerDownRight className="mt-0.5 h-3 w-3 shrink-0 text-accent/70" />
+                  <span className="min-w-0">
+                    <span className="font-medium text-zinc-300">{m.reply.name}</span>
+                    <span className="ml-1.5 break-words">{m.reply.text}</span>
+                  </span>
+                </div>
+              )}
+
               <span className="font-semibold" style={{ color: colorFor(m.sender_id) }}>
                 {m.sender_name}
               </span>
@@ -214,12 +357,33 @@ export default function Chat({ roomId, userId, userName }: Props) {
                   onOpen={() => openImage(m)}
                 />
               ) : (
-                <span className="ml-2 break-words text-zinc-200">{m.body}</span>
+                <span className="ml-2 break-words text-zinc-200">{m.text}</span>
               )}
             </motion.div>
           ))}
         </AnimatePresence>
       </div>
+
+      {/* Typing indicator */}
+      <AnimatePresence>
+        {typerNames.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            className="flex items-center gap-2 px-4 pb-1 text-xs text-zinc-400"
+          >
+            <TypingDots />
+            <span className="truncate">
+              {typerNames.length === 1
+                ? `${typerNames[0]} is typing…`
+                : typerNames.length === 2
+                ? `${typerNames[0]} and ${typerNames[1]} are typing…`
+                : "Several people are typing…"}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Toast */}
       <AnimatePresence>
@@ -234,6 +398,41 @@ export default function Chat({ roomId, userId, userName }: Props) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Reply preview bar */}
+      <AnimatePresence>
+        {replyTo && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="mx-2.5 overflow-hidden"
+          >
+            <div className="mb-1.5 flex items-start gap-2 rounded-lg border-l-2 border-accent bg-white/[0.05] px-2.5 py-1.5">
+              <CornerDownRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+              <div className="min-w-0 flex-1 text-xs">
+                <div className="font-medium text-accent">Replying to {replyTo.name}</div>
+                <div className="truncate text-zinc-400">{replyTo.text}</div>
+              </div>
+              <button
+                onClick={() => setReplyTo(null)}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/10 hover:text-white"
+                aria-label="Cancel reply"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Insecure-context notice — Web Crypto needs HTTPS/localhost */}
+      {!secure && (
+        <div className="mx-2.5 mb-1 flex items-start gap-2 rounded-lg bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-200 ring-1 ring-amber-400/20">
+          <Lock className="mt-0.5 h-3 w-3 shrink-0" />
+          <span>Messages aren&apos;t encrypted here — open the <b>https://</b> tunnel link (not the LAN IP) for private chat.</span>
+        </div>
+      )}
 
       {/* Composer */}
       <div className="shrink-0 border-t border-white/10 p-2.5">
@@ -282,9 +481,11 @@ export default function Chat({ roomId, userId, userName }: Props) {
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
           </button>
           <input
+            ref={inputRef}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => onType(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && send()}
+            onBlur={stopTyping}
             placeholder="Message…"
             className="flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-zinc-500"
           />
@@ -346,6 +547,21 @@ export default function Chat({ roomId, userId, userName }: Props) {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+function TypingDots() {
+  return (
+    <span className="flex items-center gap-0.5">
+      {[0, 1, 2].map((i) => (
+        <motion.span
+          key={i}
+          className="h-1.5 w-1.5 rounded-full bg-accent"
+          animate={{ opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
+          transition={{ duration: 1, repeat: Infinity, delay: i * 0.18 }}
+        />
+      ))}
+    </span>
   );
 }
 

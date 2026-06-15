@@ -42,11 +42,20 @@ export default function RoomPage() {
   const [floats, setFloats] = useState<Float[]>([]);
   const [copied, setCopied] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const [chatOpenMobile, setChatOpenMobile] = useState(false);
+
+  // Chat panel: hidden until opened; unread badge + popup notifications when closed.
+  const [chatOpen, setChatOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const [notes, setNotes] = useState<{ id: string; name: string; text: string }[]>([]);
+
+  // Whether *I* am actively watching (tab focused) — shared via presence.
+  const [watching, setWatching] = useState(true);
 
   const channelRef = useRef<RealtimeChannel | null>(null);
   const hostStateRef = useRef<{ position: number; isPlaying: boolean }>({ position: 0, isPlaying: false });
   const lastPersistRef = useRef(0);
+  const watchingRef = useRef(true);
+  const chatOpenRef = useRef(false);
 
   const isHost = !!(me && room && me.id === room.host_id);
 
@@ -99,6 +108,54 @@ export default function RoomPage() {
     setTimeout(() => setFloats((prev) => prev.filter((f) => f.id !== id)), 2400);
   }, []);
 
+  useEffect(() => { chatOpenRef.current = chatOpen; }, [chatOpen]);
+
+  // ── "Actually watching?" — track tab focus/visibility, share via presence ─
+  useEffect(() => {
+    const compute = () =>
+      typeof document !== "undefined" &&
+      document.visibilityState === "visible" &&
+      document.hasFocus();
+
+    const update = () => {
+      const w = compute();
+      watchingRef.current = w;
+      setWatching(w);
+      // Re-broadcast our presence metadata so the host sees the dot change.
+      channelRef.current?.track({
+        id: me?.id,
+        name: me?.name,
+        isHost: !!(me && room && me.id === room.host_id),
+        watching: w,
+      });
+    };
+
+    update();
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    return () => {
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+    };
+  }, [me, room]);
+
+  // ── Incoming chat message while the panel is closed → popup + unread ──────
+  const onChatIncoming = useCallback((info: { name: string; text: string }) => {
+    if (chatOpenRef.current) return;
+    setUnread((u) => u + 1);
+    const id = (typeof crypto !== "undefined" && crypto.randomUUID?.()) || `${Date.now()}-${Math.random()}`;
+    setNotes((prev) => [...prev.slice(-2), { id, ...info }]);
+    setTimeout(() => setNotes((prev) => prev.filter((n) => n.id !== id)), 4500);
+  }, []);
+
+  function openChat() {
+    setChatOpen(true);
+    setUnread(0);
+    setNotes([]);
+  }
+
   // ── Realtime channel: presence + sync + reactions + end ──────────────────
   useEffect(() => {
     if (!me || !room) return;
@@ -129,7 +186,12 @@ export default function RoomPage() {
         for (const meta of stateObj[key]) {
           if (meta?.id && !seen.has(meta.id)) {
             seen.add(meta.id);
-            list.push({ id: meta.id, name: meta.name, isHost: !!meta.isHost });
+            list.push({
+              id: meta.id,
+              name: meta.name,
+              isHost: !!meta.isHost,
+              watching: meta.watching !== false,
+            });
           }
         }
       }
@@ -147,7 +209,8 @@ export default function RoomPage() {
     });
 
     channel.subscribe((s) => {
-      if (s === "SUBSCRIBED") channel.track({ id: me.id, name: me.name, isHost: meIsHost });
+      if (s === "SUBSCRIBED")
+        channel.track({ id: me.id, name: me.name, isHost: meIsHost, watching: watchingRef.current });
     });
 
     channelRef.current = channel;
@@ -258,6 +321,25 @@ export default function RoomPage() {
             {copied ? <Check className="h-4 w-4 text-green-400" /> : <Copy className="h-4 w-4 text-zinc-400" />}
           </button>
 
+          <button
+            onClick={() => (chatOpen ? setChatOpen(false) : openChat())}
+            className={`relative flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm ring-1 transition ${
+              chatOpen
+                ? "bg-accent/15 text-accent ring-accent/30"
+                : "bg-white/[0.05] text-zinc-300 ring-white/10 hover:bg-white/10"
+            }`}
+            title="Toggle chat"
+            aria-label="Toggle chat"
+          >
+            <MessagesSquare className="h-4 w-4" />
+            <span className="hidden sm:inline">Chat</span>
+            {unread > 0 && !chatOpen && (
+              <span className="absolute -right-1 -top-1 flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-accent px-1 text-[11px] font-bold text-white">
+                {unread > 9 ? "9+" : unread}
+              </span>
+            )}
+          </button>
+
           <span
             className={`hidden items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium ring-1 sm:flex ${
               isHost ? "bg-amber-400/10 text-amber-300 ring-amber-400/20" : "bg-white/[0.05] text-zinc-300 ring-white/10"
@@ -288,9 +370,9 @@ export default function RoomPage() {
       </header>
 
       {/* ── Body ── */}
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
         {/* Video column */}
-        <section className="flex min-h-0 shrink-0 flex-col gap-3 lg:flex-1">
+        <section className="flex min-h-0 flex-1 flex-col gap-3">
           <div className="relative aspect-video w-full lg:aspect-auto lg:min-h-0 lg:flex-1">
             {streamUrl ? (
               <VideoPlayer
@@ -317,30 +399,81 @@ export default function RoomPage() {
           </div>
         </section>
 
-        {/* Chat — desktop sidebar; on mobile a collapsible panel that fills the rest */}
+        {/* Backdrop (mobile) when chat is open */}
+        <AnimatePresence>
+          {chatOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setChatOpen(false)}
+              className="fixed inset-0 z-30 bg-black/50 backdrop-blur-sm lg:hidden"
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Chat panel — always mounted (keeps its realtime subscription so we can
+            surface notifications while closed); slides in/out on toggle. */}
         <aside
-          className={`glass flex min-h-0 flex-col overflow-hidden rounded-2xl lg:w-[340px] lg:shrink-0 ${
-            chatOpenMobile ? "flex-1" : "h-12 shrink-0 lg:h-auto lg:flex-1"
+          className={`glass fixed inset-y-0 right-0 z-40 flex w-full max-w-sm flex-col overflow-hidden shadow-2xl transition-transform duration-300 ease-out lg:relative lg:inset-auto lg:z-auto lg:max-w-none lg:rounded-2xl lg:shadow-none lg:transition-[width,opacity] ${
+            chatOpen
+              ? "translate-x-0 lg:w-[360px] lg:shrink-0 lg:opacity-100"
+              : "translate-x-full lg:w-0 lg:translate-x-0 lg:border-0 lg:opacity-0"
           }`}
+          aria-hidden={!chatOpen}
         >
-          <button
-            onClick={() => setChatOpenMobile((o) => !o)}
-            className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3 text-sm font-semibold lg:pointer-events-none"
-          >
+          <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3 text-sm font-semibold">
             <span className="flex items-center gap-2">
               <MessagesSquare className="h-4 w-4 text-accent" /> Chat
               <span className="rounded-full bg-white/10 px-1.5 text-xs text-zinc-400">{members.length}</span>
             </span>
-            <span className="text-xs text-zinc-500 lg:hidden">{chatOpenMobile ? "Hide" : "Show"}</span>
-          </button>
-          <div className={`min-h-0 flex-1 ${chatOpenMobile ? "flex" : "hidden lg:flex"}`}>
+            <button
+              onClick={() => setChatOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 ring-1 ring-white/10 transition hover:bg-white/10 hover:text-white"
+              aria-label="Close chat"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex min-h-0 flex-1">
             {room && me && (
               <div className="flex min-h-0 w-full flex-col">
-                <Chat roomId={room.id} userId={me.id} userName={me.name} />
+                <Chat
+                  roomId={room.id}
+                  roomCode={code}
+                  userId={me.id}
+                  userName={me.name}
+                  open={chatOpen}
+                  onIncoming={onChatIncoming}
+                />
               </div>
             )}
           </div>
         </aside>
+
+        {/* Message popups when the chat is closed */}
+        <div className="pointer-events-none fixed right-3 top-16 z-30 flex w-[min(20rem,80vw)] flex-col gap-2">
+          <AnimatePresence initial={false}>
+            {!chatOpen &&
+              notes.map((n) => (
+                <motion.button
+                  key={n.id}
+                  layout
+                  initial={{ opacity: 0, x: 40 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 40 }}
+                  onClick={openChat}
+                  className="pointer-events-auto flex items-start gap-2 rounded-xl bg-panel/95 p-3 text-left shadow-xl ring-1 ring-white/10 backdrop-blur transition hover:ring-accent/40"
+                >
+                  <MessagesSquare className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-zinc-200">{n.name}</span>
+                    <span className="block truncate text-xs text-zinc-400">{n.text}</span>
+                  </span>
+                </motion.button>
+              ))}
+          </AnimatePresence>
+        </div>
       </div>
 
       {/* ── End-party confirm modal ── */}
