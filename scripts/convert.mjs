@@ -32,6 +32,11 @@ const SOURCE_DIR = path.resolve(process.env.MEDIA_SOURCE_DIR || "./media/source"
 const CONVERTED_DIR = path.resolve(
   process.env.MEDIA_CONVERTED_DIR || "./media/converted"
 );
+const SUBTITLE_DIR = path.resolve(
+  process.env.MEDIA_SUBTITLE_DIR || "./media/subtitles"
+);
+// Text subtitle codecs we can turn into WebVTT (bitmap subs need OCR — skipped).
+const SUB_TEXT_CODECS = ["subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text", "microdvd", "stl"];
 
 const SUPA_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPA_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -53,15 +58,57 @@ async function probe(file) {
   ]);
   const json = JSON.parse(out || "{}");
   const v = (json.streams || []).find((s) => s.codec_type === "video");
-  const a = (json.streams || []).find((s) => s.codec_type === "audio");
+  const audioList = (json.streams || []).filter((s) => s.codec_type === "audio");
+  const subList = (json.streams || []).filter((s) => s.codec_type === "subtitle");
+  const a = audioList[0];
   return {
     videoCodec: v?.codec_name ?? null,
     videoProfile: v?.profile ?? null,
     pixFmt: v?.pix_fmt ?? null,
     audioCodec: a?.codec_name ?? null,
     audioProfile: a?.profile ?? null,
+    audioStreams: audioList.map((s, k) => ({
+      index: k,
+      lang: s.tags?.language ?? null,
+      title: s.tags?.title ?? null,
+    })),
+    subtitleStreams: subList.map((s, k) => ({
+      index: k,
+      lang: s.tags?.language ?? null,
+      title: s.tags?.title ?? null,
+      codec: s.codec_name ?? null,
+    })),
     duration: parseFloat(json.format?.duration) || null,
   };
+}
+
+const LANG_NAMES = {
+  en: "English", eng: "English", hi: "Hindi", hin: "Hindi",
+  ta: "Tamil", tam: "Tamil", te: "Telugu", tel: "Telugu",
+  ml: "Malayalam", mal: "Malayalam", kn: "Kannada", kan: "Kannada",
+  bn: "Bengali", ben: "Bengali", mr: "Marathi", mar: "Marathi",
+  pa: "Punjabi", pan: "Punjabi", ur: "Urdu", urd: "Urdu",
+  es: "Spanish", spa: "Spanish", fr: "French", fre: "French", fra: "French",
+  de: "German", ger: "German", deu: "German", it: "Italian", ita: "Italian",
+  pt: "Portuguese", por: "Portuguese", ru: "Russian", rus: "Russian",
+  ja: "Japanese", jpn: "Japanese", ko: "Korean", kor: "Korean",
+  zh: "Chinese", zho: "Chinese", chi: "Chinese", ar: "Arabic", ara: "Arabic",
+};
+function labelForAudio(s, ordinal) {
+  const code = (s.lang || "").toLowerCase();
+  const named = LANG_NAMES[code];
+  if (named) return s.title ? `${named} (${s.title})` : named;
+  if (s.title) return s.title;
+  if (code && code !== "und") return code.toUpperCase();
+  return `Audio ${ordinal + 1}`;
+}
+function labelForSubtitle(s, ordinal) {
+  const code = (s.lang || "").toLowerCase();
+  const named = LANG_NAMES[code];
+  if (named) return s.title ? `${named} (${s.title})` : named;
+  if (s.title) return s.title;
+  if (code && code !== "und") return code.toUpperCase();
+  return `Subtitle ${ordinal + 1}`;
 }
 
 function videoCanCopy(p) {
@@ -195,6 +242,54 @@ async function main() {
     }
   }
 
+  // ── Multi-audio: one fully-muxed rendition per extra audio track ─────────
+  const streams = info.audioStreams.length
+    ? info.audioStreams
+    : [{ index: 0, lang: null, title: null }];
+  const audioTracks = [{ i: 0, label: labelForAudio(streams[0], 0), file: outName }];
+  for (let k = 1; k < streams.length; k++) {
+    const rName = `${id}.a${k}.mp4`;
+    const rOut = path.join(CONVERTED_DIR, rName);
+    const label = labelForAudio(streams[k], k);
+    console.log(`Building audio rendition ${k} — ${label} → ${rName}`);
+    try {
+      await spawnInherit([
+        "-y", "-i", output, "-i", input,
+        "-map", "0:v:0", "-map", `1:a:${k}`,
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+        "-movflags", "+faststart", rOut,
+      ]);
+      audioTracks.push({ i: k, label, file: rName });
+    } catch (e) {
+      console.warn(`  ⚠ rendition ${k} failed, skipping: ${e.message}`);
+      try { if (fs.existsSync(rOut)) fs.unlinkSync(rOut); } catch {}
+    }
+  }
+
+  // ── Subtitles: extract embedded TEXT subtitle streams to WebVTT ──────────
+  // (Bitmap subs like PGS/VobSub can't become VTT without OCR — skipped.)
+  fs.mkdirSync(SUBTITLE_DIR, { recursive: true });
+  const subtitleTracks = [];
+  let subI = 0;
+  for (const s of info.subtitleStreams) {
+    if (!SUB_TEXT_CODECS.includes((s.codec || "").toLowerCase())) {
+      console.log(`Skipping bitmap subtitle (${s.codec})`);
+      continue;
+    }
+    const name = `${id}.s${subI}.vtt`;
+    const out = path.join(SUBTITLE_DIR, name);
+    const label = labelForSubtitle(s, s.index);
+    console.log(`Extracting subtitle ${s.index} — ${label} → ${name}`);
+    try {
+      await spawnInherit(["-y", "-i", input, "-map", `0:s:${s.index}`, "-c:s", "webvtt", out]);
+      subtitleTracks.push({ i: subI, label, lang: s.lang ?? null, file: name, source: "embedded" });
+      subI++;
+    } catch (e) {
+      console.warn(`  ⚠ subtitle ${s.index} failed, skipping: ${e.message}`);
+      try { if (fs.existsSync(out)) fs.unlinkSync(out); } catch {}
+    }
+  }
+
   const size = fs.existsSync(output) ? fs.statSync(output).size : null;
   await upsertMovie(
     {
@@ -202,11 +297,19 @@ async function main() {
       progress: 100,
       converted_filename: outName,
       size_bytes: size,
+      ...(audioTracks.length > 1 ? { audio_tracks: audioTracks } : {}),
+      ...(subtitleTracks.length > 0 ? { subtitle_tracks: subtitleTracks } : {}),
     },
     base
   ).catch(() => null);
 
   console.log(`\n✓ Done: ${output}`);
+  if (audioTracks.length > 1) {
+    console.log(`  Audio tracks: ${audioTracks.map((t) => t.label).join(", ")}`);
+  }
+  if (subtitleTracks.length > 0) {
+    console.log(`  Subtitles: ${subtitleTracks.map((t) => t.label).join(", ")}`);
+  }
   if (!SUPA_URL || !SUPA_KEY) {
     console.log("(Supabase keys not set — DB was not updated; use the web UI instead.)");
   }

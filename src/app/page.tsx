@@ -3,8 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Popcorn, Crown, LogIn, Library, Info, Loader2 } from "lucide-react";
-import { motion } from "framer-motion";
+import { Popcorn, Crown, LogIn, Library, Info, Loader2, Flag } from "lucide-react";
 import { getSupabase } from "@/lib/supabaseClient";
 import { getNickname, setNickname, getUserId } from "@/lib/identity";
 
@@ -81,6 +80,29 @@ export default function Home() {
     }
   }
 
+  async function createF1Room() {
+    if (!persistName()) return;
+    setBusy(true);
+    try {
+      const supabase = getSupabase();
+      const codeVal = genCode();
+      const { error } = await supabase.from("rooms").insert({
+        code: codeVal,
+        host_id: getUserId(),
+        host_name: name.trim(),
+        kind: "f1",
+        movie_id: null,
+        position: 0,
+        is_playing: false,
+      });
+      if (error) throw error;
+      router.push(`/room/${codeVal}`);
+    } catch (e: any) {
+      setError(e?.message || "Could not start F1 room");
+      setBusy(false);
+    }
+  }
+
   function joinRoom() {
     if (!persistName()) return;
     const codeVal = joinCode.trim().toUpperCase();
@@ -93,12 +115,7 @@ export default function Home() {
 
   return (
     <main className="bg-ambient flex min-h-dvh items-center justify-center px-4 py-10">
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: "easeOut" }}
-        className="w-full max-w-3xl"
-      >
+      <div className="w-full max-w-3xl">
         <header className="mb-8 text-center">
           <div className="mb-3 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 text-accent ring-1 ring-accent/30">
             <Popcorn className="h-7 w-7" />
@@ -152,7 +169,7 @@ export default function Home() {
             <button
               onClick={createRoom}
               disabled={busy || movies.length === 0}
-              className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 font-semibold text-white transition hover:opacity-90 disabled:opacity-40"
+              className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 font-semibold text-black transition hover:opacity-90 disabled:opacity-40"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Crown className="h-4 w-4" />}
               {busy ? "Creating…" : "Create room"}
@@ -182,6 +199,25 @@ export default function Home() {
           </section>
         </div>
 
+        {/* Watch Formula 1 live — spins up a room with the F1 feed instead of a movie */}
+        <section className="glass mt-5 flex flex-col items-center gap-3 rounded-2xl p-5 text-center sm:flex-row sm:text-left">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-400 ring-1 ring-red-500/30">
+            <Flag className="h-6 w-6" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-semibold">Watch Formula 1 live</h2>
+            <p className="mt-0.5 text-sm text-zinc-400">Start a room with the live F1 stream and watch the race in sync with friends.</p>
+          </div>
+          <button
+            onClick={createF1Room}
+            disabled={busy}
+            className="flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-red-500 px-5 py-3 font-semibold text-white transition hover:bg-red-600 disabled:opacity-40 sm:w-auto"
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Flag className="h-4 w-4" />}
+            {busy ? "Starting…" : "Watch F1"}
+          </button>
+        </section>
+
         {error && (
           <p className="mt-6 rounded-xl bg-red-500/10 p-3 text-center text-sm text-red-300 ring-1 ring-red-500/20">{error}</p>
         )}
@@ -191,7 +227,7 @@ export default function Home() {
             <Library className="h-4 w-4" /> Manage movie library
           </Link>
         </footer>
-      </motion.div>
+      </div>
     </main>
   );
 }

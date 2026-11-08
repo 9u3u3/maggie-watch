@@ -21,6 +21,8 @@ create table if not exists public.movies (
   mode               text,                       -- 'remux' | 'transcode'
   duration           double precision,           -- seconds
   size_bytes         bigint,
+  audio_tracks       jsonb,                       -- [{i,label,file}] per-language renditions (see migrations/003)
+  subtitle_tracks    jsonb,                       -- [{i,label,lang,file,source}] WebVTT tracks (see migrations/005)
   error              text,
   created_at         timestamptz not null default now(),
   updated_at         timestamptz not null default now()
@@ -32,6 +34,8 @@ create table if not exists public.rooms (
   code        text not null unique,              -- 6-char join code
   host_id     text not null,                     -- per-browser uuid of the host
   host_name   text,
+  kind        text not null default 'movie'      -- 'movie' watch party | 'f1' live stream
+                check (kind in ('movie', 'f1')),
   movie_id    uuid references public.movies(id) on delete set null,
   position    double precision not null default 0,  -- last known playhead (seconds)
   is_playing  boolean not null default false,

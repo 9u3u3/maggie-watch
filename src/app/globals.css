@@ -4,18 +4,18 @@
 
 :root {
   color-scheme: dark;
-  --bg: #07070b;
-  --panel: rgba(255, 255, 255, 0.04);
-  --border: rgba(255, 255, 255, 0.08);
-  --accent: #7c5cff;
+  --bg: #000000;
+  --panel: rgba(255, 255, 255, 0.02);
+  --border: rgba(255, 255, 255, 0.1);
+  --accent: #ffffff;
 }
 
 html,
 body {
   background: var(--bg);
   color: #ededf2;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    Helvetica, Arial, sans-serif;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code",
+    Menlo, Consolas, "Liberation Mono", monospace;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -23,19 +23,15 @@ body {
   box-sizing: border-box;
 }
 
-/* Ambient gradient backdrop used on full-page screens */
+/* Full-page background. Kept flat + pure black (no gradients or glow). */
 .bg-ambient {
-  background:
-    radial-gradient(60rem 40rem at 15% -10%, rgba(124, 92, 255, 0.18), transparent 60%),
-    radial-gradient(50rem 40rem at 110% 10%, rgba(236, 72, 153, 0.12), transparent 55%),
-    var(--bg);
+  background: var(--bg);
 }
 
-/* Glass panel */
+/* Flat panel — thin hairline border, no blur, no glow. */
 .glass {
   background: var(--panel);
   border: 1px solid var(--border);
-  backdrop-filter: blur(12px);
 }
 
 /* Thin themed scrollbar */
@@ -51,7 +47,6 @@ body {
 }
 .scroll-thin::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
 }
 .scroll-thin::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
@@ -61,4 +56,17 @@ body {
 .h-dvh {
   height: 100vh;
   height: 100dvh;
+}
+
+/* ── Theater / ambient dim mode ───────────────────────────────────────────
+   In theater mode the non-video chrome (header, control bar, chat trigger)
+   recedes so the movie is the only thing lit. It stays reachable — hover or
+   focus brings the element back to full opacity. */
+.theater .theater-dim {
+  opacity: 0.12;
+  transition: opacity 0.25s ease;
+}
+.theater .theater-dim:hover,
+.theater .theater-dim:focus-within {
+  opacity: 1;
 }

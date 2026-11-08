@@ -18,6 +18,7 @@ Next.js · Supabase · ffmpeg · Cloudflare Tunnel
 - **Synced playback** — the host controls play / pause / seek; everyone follows within ~1s, with automatic drift correction.
 - **Join by code** — create a room, share a 6-character code, friends hop in.
 - **Built-in movie converter** — drop a `.mkv` / `.avi` / `.mp4` and it's transcoded to a browser-playable MP4. Smart: a fast *remux* when possible, a full *transcode* when the file needs it (with a decode-validation step that auto-fixes broken downloads).
+- **Dual / multi audio** — movies with multiple audio tracks (e.g. English + Hindi) get a per-language MP4 rendition at convert time, and the player shows a language switcher. Changing the language is **synced to everyone in the room**.
 - **Live chat** with history, **reply-to-message** (WhatsApp-style quotes), **typing indicators**, and **floating emoji reactions**.
 - **Encrypted chat** — message bodies are encrypted in the browser (**AES-256-GCM**, key derived from the room code via PBKDF2) so the database only ever stores ciphertext.
 - **Presence with a "watching" indicator** — the host can tell who's actually watching vs. who has the tab in the background (green dot → **amber** when a viewer tabs away).
@@ -106,7 +107,7 @@ SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ### 4. Run
 
 ```bash
-npm run dev          # http://localhost:3000
+npm run dev          # http://localhost:3069
 ```
 
 ---
@@ -114,7 +115,7 @@ npm run dev          # http://localhost:3000
 ## 🎬 Add & convert a movie
 
 1. Drop a movie file into **`media/source/`** (`.mkv`, `.avi`, `.mp4`, `.mov`, …).
-2. Open **<http://localhost:3000/library>** → click **Convert**.
+2. Open **<http://localhost:3069/library>** → click **Convert**.
 3. Watch the progress (also logged in your terminal). When it says **✓ Ready**, it's playable.
 
 > Prefer the terminal? `npm run convert "Your Movie.mkv"` does the same and updates the database.
@@ -132,7 +133,7 @@ Open **two terminals**:
 npm run dev
 
 # Terminal 2 — the public tunnel
-npm run tunnel       # = cloudflared tunnel --url http://localhost:3000
+npm run tunnel       # = cloudflared tunnel --url http://localhost:3069
 ```
 
 The tunnel prints a URL like `https://random-words.trycloudflare.com`. **Share that URL** (not `localhost`) with your friends. Keep both terminals open for the whole session.
@@ -197,7 +198,7 @@ src/
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Start the app on `:3000` |
+| `npm run dev` | Start the app on `:3069` |
 | `npm run build` / `npm run start` | Production build / serve |
 | `npm run convert "file.mkv"` | Convert a movie from the CLI |
 | `npm run tunnel` | Expose the app via Cloudflare Tunnel |
@@ -215,6 +216,7 @@ src/
 | Guest video won't start | They must tap the **"Tap to join"** overlay once |
 | Camera option does nothing | Camera needs **https** (the tunnel) or **localhost**, plus browser permission |
 | Photo won't open | Make sure `supabase/migrations/002_view_once_images.sql` is applied (or just (re)run `schema.sql`) |
+| No language switcher on a dual-audio movie | Apply `supabase/migrations/003_audio_tracks.sql`, then **Re-convert** the movie in Library so the extra audio renditions are generated |
 | Friends can't connect | Ensure `cloudflared` is running and they use the **tunnel URL**, not localhost |
 | Stale data after re-converting | Hard-refresh the browser (`Ctrl+Shift+R`) to clear the media cache |
 

@@ -1,7 +1,5 @@
 "use client";
 
-import { motion } from "framer-motion";
-
 export const EMOJIS = ["😂", "❤️", "🔥", "😮", "😢", "👏", "🍿", "🎉"];
 
 export interface Float {
@@ -32,16 +30,13 @@ export function ReactionBar({ onReact }: { onReact: (emoji: string) => void }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {EMOJIS.map((e) => (
-        <motion.button
+        <button
           key={e}
           onClick={() => onReact(e)}
-          whileHover={{ scale: 1.18, y: -2 }}
-          whileTap={{ scale: 0.85 }}
-          transition={{ type: "spring", stiffness: 500, damping: 20 }}
-          className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.05] text-lg ring-1 ring-white/10 hover:bg-white/10 sm:h-10 sm:w-10 sm:text-xl"
+          className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.04] text-lg ring-1 ring-white/10 transition-colors hover:bg-white/10 sm:h-10 sm:w-10 sm:text-xl"
         >
           {e}
-        </motion.button>
+        </button>
       ))}
     </div>
   );

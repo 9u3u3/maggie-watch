@@ -5,8 +5,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   Send, MessagesSquare, ImagePlus, Lock, Eye, EyeOff, Loader2, X, Camera,
-  Image as ImageIcon, Reply, CornerDownRight,
+  Image as ImageIcon, Reply, CornerDownRight, Smile,
 } from "lucide-react";
+import EmojiPicker from "@/components/EmojiPicker";
 import { getSupabase } from "@/lib/supabaseClient";
 import { colorFor } from "@/lib/identity";
 import { encryptImage, decryptImage } from "@/lib/crypto";
@@ -69,6 +70,7 @@ export default function Chat({ roomId, roomCode, userId, userName, open, onIncom
   const [viewer, setViewer] = useState<{ url: string } | null>(null);
   const [toast, setToast] = useState("");
   const [attachMenu, setAttachMenu] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<ReplyRef | null>(null);
   const [typers, setTypers] = useState<Record<string, string>>({});
@@ -217,6 +219,24 @@ export default function Chat({ roomId, roomCode, userId, userName, open, onIncom
     const stored = await encryptPayload(roomCode, { t: body, ...(reply ? { r: reply } : {}) });
     await getSupabase().from("messages").insert({
       room_id: roomId, sender_id: userId, sender_name: userName, body: stored, kind: "text",
+    });
+  }
+
+  // Insert an emoji at the caret (or append) and keep the input focused.
+  function insertEmoji(emoji: string) {
+    const el = inputRef.current;
+    if (!el) {
+      setText((t) => t + emoji);
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + emoji + text.slice(end);
+    setText(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + emoji.length;
+      try { el.setSelectionRange(pos, pos); } catch {}
     });
   }
 
@@ -489,11 +509,34 @@ export default function Chat({ roomId, roomCode, userId, userName, open, onIncom
             placeholder="Message…"
             className="flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-zinc-500"
           />
+
+          {/* Emoji keyboard */}
+          <div className="relative">
+            {emojiOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setEmojiOpen(false)} />
+                <div className="absolute bottom-11 right-0 z-20">
+                  <EmojiPicker onPick={insertEmoji} />
+                </div>
+              </>
+            )}
+            <button
+              onClick={() => { setEmojiOpen((o) => !o); setAttachMenu(false); }}
+              aria-label="Emoji keyboard"
+              title="Emoji"
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                emojiOpen ? "bg-white/10 text-white" : "text-zinc-400 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <Smile className="h-4 w-4" />
+            </button>
+          </div>
+
           <button
             onClick={send}
             disabled={!text.trim()}
             aria-label="Send message"
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-white transition hover:opacity-90 disabled:opacity-30"
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-black transition hover:opacity-90 disabled:opacity-30"
           >
             <Send className="h-4 w-4" />
           </button>

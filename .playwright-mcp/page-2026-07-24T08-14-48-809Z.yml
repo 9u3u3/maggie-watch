@@ -1,0 +1,32 @@
+- generic [active] [ref=f4e1]:
+  - main [ref=f4e2]:
+    - generic [ref=f4e3]:
+      - generic [ref=f4e4]:
+        - heading "MaggieWatch" [level=1] [ref=f4e11]
+        - paragraph [ref=f4e12]: Stream a local movie and watch it in perfect sync with friends.
+      - generic [ref=f4e13]:
+        - generic [ref=f4e14]: Your nickname
+        - textbox "e.g. Maggie" [ref=f4e15]
+      - generic [ref=f4e16]:
+        - generic [ref=f4e17]:
+          - heading "Host a room" [level=2] [ref=f4e18]
+          - paragraph [ref=f4e21]: Pick a converted movie and get a code to share.
+          - paragraph [ref=f4e22]:
+            - text: No movies ready yet.
+            - link "Go to Library" [ref=f4e23] [cursor=pointer]:
+              - /url: /library
+            - text: to add one.
+          - button "Create room" [disabled] [ref=f4e24]
+        - generic [ref=f4e27]:
+          - heading "Join a room" [level=2] [ref=f4e28]
+          - paragraph [ref=f4e32]: Enter the 6-character code from your friend.
+          - textbox "ABC123" [ref=f4e33]
+          - button "Join" [ref=f4e34] [cursor=pointer]
+      - generic [ref=f4e38]:
+        - generic [ref=f4e42]:
+          - heading "Watch Formula 1 live" [level=2] [ref=f4e43]
+          - paragraph [ref=f4e44]: Start a room with the live F1 stream and watch the race in sync with friends.
+        - button "Watch F1" [ref=f4e45] [cursor=pointer]
+      - link "Manage movie library" [ref=f4e49] [cursor=pointer]:
+        - /url: /library
+  - alert [ref=f4e52]

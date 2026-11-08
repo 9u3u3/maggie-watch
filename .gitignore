@@ -18,8 +18,10 @@ next-env.d.ts
 # media — never commit movies or converted output
 /media/source/*
 /media/converted/*
+/media/subtitles/*
 !/media/source/.gitkeep
 !/media/converted/.gitkeep
+!/media/subtitles/.gitkeep
 
 # conversion job state
 /.jobs/
@@ -44,3 +46,5 @@ next-env.d.ts
 
 NEWFEATURESTOADD
 commit.txt
+explanation.txt
+.next-buildcheck/

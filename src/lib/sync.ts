@@ -29,10 +29,16 @@ export interface ReactionMsg {
   name: string;
 }
 
+/** Anyone → everyone: switch the shared audio track (dual-audio movies). */
+export interface AudioMsg {
+  track: number; // audio rendition index (0 = default)
+}
+
 export const EVT = {
   state: "state",
   requestSync: "request-sync",
   reaction: "reaction",
+  audio: "audio", // shared audio-track selection
   end: "end", // host ended the party → everyone returns home
 } as const;
 

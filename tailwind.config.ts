@@ -3,11 +3,34 @@ import type { Config } from "tailwindcss";
 const config: Config = {
   content: ["./src/**/*.{js,ts,jsx,tsx,mdx}"],
   theme: {
+    // Sharp, crisp corners everywhere (hairline rounding, not pills) to match
+    // the clean black/monospace aesthetic. `full` stays for dots + avatars.
+    borderRadius: {
+      none: "0",
+      sm: "2px",
+      DEFAULT: "2px",
+      md: "2px",
+      lg: "3px",
+      xl: "3px",
+      "2xl": "4px",
+      "3xl": "6px",
+      full: "9999px",
+    },
     extend: {
+      fontFamily: {
+        sans: [
+          "ui-monospace",
+          "SF Mono",
+          "JetBrains Mono",
+          "Menlo",
+          "Consolas",
+          "monospace",
+        ],
+      },
       colors: {
-        ink: "#07070b",
-        panel: "#121219",
-        accent: "#7c5cff",
+        ink: "#000000",
+        panel: "#141416",
+        accent: "#ffffff",
       },
       keyframes: {
         floatUp: {
@@ -15,19 +38,9 @@ const config: Config = {
           "15%": { transform: "translateY(-10px) scale(1.1)", opacity: "1" },
           "100%": { transform: "translateY(-240px) scale(1.5)", opacity: "0" },
         },
-        slideUp: {
-          "0%": { transform: "translateY(6px)", opacity: "0" },
-          "100%": { transform: "translateY(0)", opacity: "1" },
-        },
-        pop: {
-          "0%": { transform: "scale(0.9)", opacity: "0" },
-          "100%": { transform: "scale(1)", opacity: "1" },
-        },
       },
       animation: {
         floatUp: "floatUp 2.4s cubic-bezier(0.22,1,0.36,1) forwards",
-        slideUp: "slideUp 0.18s ease-out",
-        pop: "pop 0.15s ease-out",
       },
     },
   },
